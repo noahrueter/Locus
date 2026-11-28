@@ -5,6 +5,9 @@ on:
     branches: [main, lockin]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-26
@@ -39,3 +42,13 @@ jobs:
         with:
           name: Locus-lockin-ipa
           path: Locus-lockin.ipa
+
+      - name: Publish to release (direct download link for the phone)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="lockin-latest"
+          gh release delete "$TAG" -y --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create "$TAG" Locus-lockin.ipa -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Locus lock-in build" \
+            --notes "Built from ${GITHUB_SHA::7}. Install through SideStore." --prerelease
