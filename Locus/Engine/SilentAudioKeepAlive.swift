@@ -6,6 +6,32 @@ import Foundation
 final class SilentAudioKeepAlive {
     private var player: AVAudioPlayer?
     private var wasActive = false
+    private var observers: [NSObjectProtocol] = []
+
+    init() {
+        let nc = NotificationCenter.default
+        // Phone calls, Siri, CarPlay prompts, other apps grabbing audio: restart when they end.
+        observers.append(nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self, self.wasActive,
+                  let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
+            self.restart()
+        })
+        observers.append(nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.wasActive else { return }
+            self.restart()
+        })
+    }
+
+    deinit { observers.forEach { NotificationCenter.default.removeObserver($0) } }
+
+    private func restart() {
+        player?.stop()
+        player = nil
+        wasActive = false
+        start()
+        NSLog("[Locus] silent audio keep-alive restarted after interruption")
+    }
 
     func start() {
         guard !wasActive else { return }

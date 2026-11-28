@@ -89,6 +89,7 @@ final class SpoofSession: ObservableObject {
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private var joystickVector: CGVector = .zero
     private let locationKeeper = BackgroundKeepAlive()
+    private let audioKeeper = SilentAudioKeepAlive()
 
     private let favoritesKey = "locus.favorites"
     private let recentsKey = "locus.recents"
@@ -127,6 +128,7 @@ final class SpoofSession: ObservableObject {
             simulated = nil
             status = .idle
             endBackground()
+            audioKeeper.stop()
             // Keep location updates running so the map puck / locate button
             // can return to the real GPS fix (not the leftover pin).
             locationKeeper.start()
@@ -288,6 +290,10 @@ final class SpoofSession: ObservableObject {
     }
 
     private func apply(_ coordinate: CLLocationCoordinate2D, pairing: PairingStore, markRecent: Bool) {
+        let wasRecovering: Bool = {
+            if case .reconnecting = status { return true }
+            return status.isDropped
+        }()
         if status == .idle || status.isDropped {
             status = .connecting
         }
@@ -307,6 +313,8 @@ final class SpoofSession: ObservableObject {
             lastError = nil
             beginBackground()
             locationKeeper.start()
+            audioKeeper.start()
+            if wasRecovering { postRestoredNotification() }
             startResend(pairing: pairing)
             startHealth(pairing: pairing)
             if markRecent {
@@ -316,7 +324,8 @@ final class SpoofSession: ObservableObject {
             lastError = error.localizedDescription
             if simulated != nil {
                 status = .dropped(error.localizedDescription)
-                postDropNotification(error.localizedDescription)
+                // Alert once when it first drops, not every 12s retry in a dead zone.
+                if !wasRecovering { postDropNotification(error.localizedDescription) }
             } else {
                 status = .idle
             }
@@ -410,6 +419,16 @@ final class SpoofSession: ObservableObject {
         guard backgroundTask != .invalid else { return }
         UIApplication.shared.endBackgroundTask(backgroundTask)
         backgroundTask = .invalid
+    }
+
+    private func postRestoredNotification() {
+        let content = UNMutableNotificationContent()
+        content.title = "Locus spoof restored"
+        content.body = "Back on the locked location."
+        content.sound = .default
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "locus.restored", content: content, trigger: nil)
+        )
     }
 
     private func postDropNotification(_ message: String) {
