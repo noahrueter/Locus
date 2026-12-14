@@ -113,6 +113,7 @@ final class SpoofSession: ObservableObject {
             return
         }
         pin = coordinate
+        DiagLog.shared.log("SPOOF teleport-requested")
         apply(coordinate, pairing: pairing, markRecent: true)
     }
 
@@ -130,6 +131,7 @@ final class SpoofSession: ObservableObject {
             simulated = nil
             status = .idle
             notifiedDrop = false
+            DiagLog.shared.log("SPOOF stopped-by-user")
             UIApplication.shared.isIdleTimerDisabled = false
             endBackground()
             audioKeeper.stop()
@@ -294,6 +296,7 @@ final class SpoofSession: ObservableObject {
     }
 
     private func apply(_ coordinate: CLLocationCoordinate2D, pairing: PairingStore, markRecent: Bool) {
+        let priorStatus = status
         if status == .idle || status.isDropped {
             status = .connecting
         }
@@ -315,6 +318,12 @@ final class SpoofSession: ObservableObject {
             locationKeeper.start()
             audioKeeper.start()
             UIApplication.shared.isIdleTimerDisabled = true
+            if priorStatus == .idle || priorStatus == .connecting {
+                DiagLog.shared.log("SPOOF active vpn=\(LocalDevVPN.isConnected ? "up" : "DOWN") state=\(DiagLog.appState())")
+            }
+            if notifiedDrop || priorStatus == .reconnecting {
+                DiagLog.shared.log("SPOOF session-ok (recovered=\(notifiedDrop)) vpn=\(LocalDevVPN.isConnected ? "up" : "DOWN")")
+            }
             if notifiedDrop {
                 notifiedDrop = false
                 postRestoredNotification()
@@ -329,11 +338,13 @@ final class SpoofSession: ObservableObject {
             if simulated != nil {
                 status = .dropped(error.localizedDescription)
                 // Alert once when it first drops, not every 12s retry in a dead zone.
+                DiagLog.shared.log("SPOOF DROPPED error=\"\(error.localizedDescription)\" vpn=\(LocalDevVPN.isConnected ? "up" : "DOWN") state=\(DiagLog.appState())")
                 if !notifiedDrop {
                     notifiedDrop = true
                     postDropNotification(error.localizedDescription)
                 }
             } else {
+                DiagLog.shared.log("SPOOF start-failed error=\"\(error.localizedDescription)\" vpn=\(LocalDevVPN.isConnected ? "up" : "DOWN")")
                 status = .idle
             }
         }
@@ -363,7 +374,8 @@ final class SpoofSession: ObservableObject {
                     pairingPath: pairing.pairingPath,
                     deviceIP: TunnelConfig.targetIP
                 )
-                if case .failure = result {
+                if case .failure(let err) = result {
+                    DiagLog.shared.log("SPOOF resend-failed error=\"\(err.localizedDescription)\" vpn=\(LocalDevVPN.isConnected ? "up" : "DOWN") state=\(DiagLog.appState())")
                     // Session died: rebuild it now (alerts once if it can't).
                     self.status = .reconnecting
                     self.apply(sim, pairing: pairing, markRecent: false)

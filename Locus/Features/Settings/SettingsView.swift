@@ -96,6 +96,22 @@ struct SettingsView: View {
                     Text("Connect LocalDevVPN before teleporting. Default tunnel IP is 10.7.0.1. Start a spoof on Wi‑Fi first; it can keep working on cellular afterward.")
                 }
 
+                Section {
+                    ShareLink(item: DiagLog.shared.fileURL) {
+                        Label("Export diagnostics log", systemImage: "square.and.arrow.up")
+                    }
+                    Button(role: .destructive) {
+                        DiagLog.shared.clear()
+                        DiagLog.shared.log("LOG cleared by user")
+                    } label: {
+                        Label("Clear diagnostics log", systemImage: "trash")
+                    }
+                } header: {
+                    Text("Diagnostics")
+                } footer: {
+                    Text("Records app state, network, tunnel and spoof events on this iPhone only, so a drop can be traced to its cause. Export after a drive that dropped.")
+                }
+
                 Section("Privacy") {
                     Text("Fully on-device. Favorites and recents stay in UserDefaults. No analytics, no accounts, nothing uploaded.")
                         .font(.footnote)

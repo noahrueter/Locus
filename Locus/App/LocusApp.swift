@@ -30,6 +30,7 @@ struct LocusApp: App {
                 handleIncoming(url)
             }
             .onAppear {
+                DiagLog.shared.start()
                 if !setupComplete, pairing.hasPairingFile, !SetupGate.isInProgress {
                     SetupGate.markComplete()
                     setupComplete = true
