@@ -84,6 +84,8 @@ final class SpoofSession: ObservableObject {
 
     private var resendTimer: Timer?
     private var healthTimer: Timer?
+    /// True once the user has been alerted about the current outage (cleared on recovery).
+    private var notifiedDrop = false
     private var joystickTimer: Timer?
     private var routeTask: Task<Void, Never>?
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
@@ -127,6 +129,8 @@ final class SpoofSession: ObservableObject {
         case .success:
             simulated = nil
             status = .idle
+            notifiedDrop = false
+            UIApplication.shared.isIdleTimerDisabled = false
             endBackground()
             audioKeeper.stop()
             // Keep location updates running so the map puck / locate button
@@ -290,10 +294,6 @@ final class SpoofSession: ObservableObject {
     }
 
     private func apply(_ coordinate: CLLocationCoordinate2D, pairing: PairingStore, markRecent: Bool) {
-        let wasRecovering: Bool = {
-            if case .reconnecting = status { return true }
-            return status.isDropped
-        }()
         if status == .idle || status.isDropped {
             status = .connecting
         }
@@ -314,7 +314,11 @@ final class SpoofSession: ObservableObject {
             beginBackground()
             locationKeeper.start()
             audioKeeper.start()
-            if wasRecovering { postRestoredNotification() }
+            UIApplication.shared.isIdleTimerDisabled = true
+            if notifiedDrop {
+                notifiedDrop = false
+                postRestoredNotification()
+            }
             startResend(pairing: pairing)
             startHealth(pairing: pairing)
             if markRecent {
@@ -325,7 +329,10 @@ final class SpoofSession: ObservableObject {
             if simulated != nil {
                 status = .dropped(error.localizedDescription)
                 // Alert once when it first drops, not every 12s retry in a dead zone.
-                if !wasRecovering { postDropNotification(error.localizedDescription) }
+                if !notifiedDrop {
+                    notifiedDrop = true
+                    postDropNotification(error.localizedDescription)
+                }
             } else {
                 status = .idle
             }
@@ -347,15 +354,20 @@ final class SpoofSession: ObservableObject {
 
     private func startResend(pairing: PairingStore) {
         resendTimer?.invalidate()
-        resendTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in
+        resendTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let sim = self.simulated else { return }
-                _ = LocationEngine.set(
+                let result = LocationEngine.set(
                     latitude: sim.latitude,
                     longitude: sim.longitude,
                     pairingPath: pairing.pairingPath,
                     deviceIP: TunnelConfig.targetIP
                 )
+                if case .failure = result {
+                    // Session died: rebuild it now (alerts once if it can't).
+                    self.status = .reconnecting
+                    self.apply(sim, pairing: pairing, markRecent: false)
+                }
             }
         }
     }
@@ -367,7 +379,7 @@ final class SpoofSession: ObservableObject {
 
     private func startHealth(pairing: PairingStore) {
         healthTimer?.invalidate()
-        healthTimer = Timer.scheduledTimer(withTimeInterval: 12, repeats: true) { [weak self] _ in
+        healthTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let sim = self.simulated else { return }
                 if case .dropped = self.status {
